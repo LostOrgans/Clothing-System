@@ -13,6 +13,8 @@ private val Context.avatarDataStore: DataStore<Preferences> by preferencesDataSt
 data class AvatarConfig(
     val weights: Map<String, Float> = emptyMap(),
     val skinTone: SkinTone = SkinTone.MEDIUM,
+    val facePhoto: String? = null,
+    val measurements: Measurements = Measurements(),
 ) {
     fun weight(name: String, default: Float): Float = weights[name] ?: default
 
@@ -31,12 +33,16 @@ data class AvatarConfig(
         object Prefs {
             private val key = stringPreferencesKey("morph_weights")
             private val skinKey = stringPreferencesKey("skin_tone")
+            private val facePhotoKey = stringPreferencesKey("face_photo")
+            private val measurementsKey = stringPreferencesKey("measurements")
 
             suspend fun read(context: Context): AvatarConfig {
                 val prefs = context.avatarDataStore.data.first()
                 return AvatarConfig(
                     weights = deserialise(prefs[key] ?: "").weights,
                     skinTone = SkinTone.fromName(prefs[skinKey]),
+                    facePhoto = prefs[facePhotoKey],
+                    measurements = Measurements.deserialise(prefs[measurementsKey] ?: ""),
                 )
             }
 
@@ -44,6 +50,8 @@ data class AvatarConfig(
                 context.avatarDataStore.edit { prefs ->
                     prefs[key] = config.serialise()
                     prefs[skinKey] = config.skinTone.name
+                    prefs[facePhotoKey] = config.facePhoto ?: ""
+                    prefs[measurementsKey] = config.measurements.serialise()
                 }
             }
         }

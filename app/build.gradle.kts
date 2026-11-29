@@ -42,6 +42,14 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.all { test ->
+            // AvatarModelAssetTest reads the generated GLB from disk. Declare it so Gradle
+            // re-runs the tests whenever the model is regenerated instead of reusing a stale pass.
+            test.inputs.file("src/main/assets/models/avatar.glb").withPropertyName("avatarGlb")
+        }
+    }
 }
 
 dependencies {

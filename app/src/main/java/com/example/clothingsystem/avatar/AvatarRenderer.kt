@@ -1,8 +1,11 @@
 package com.example.clothingsystem.avatar
 
 import android.content.Context
+import android.graphics.Bitmap
 import com.google.android.filament.Box
 import com.google.android.filament.IndirectLight
+import com.google.android.filament.Texture
+import com.google.android.filament.TextureSampler
 import com.google.android.filament.View
 import com.google.android.filament.utils.Float3
 import com.google.android.filament.utils.ModelViewer
@@ -45,6 +48,8 @@ object AvatarRenderer {
 
     fun loadModel(viewer: ModelViewer, context: Context): AvatarModel? = try {
         baseTransforms.clear()
+        faceBaseTransform = null
+        faceBitmap = null
         val bytes = context.assets.open(MODEL_PATH).use { it.readBytes() }
         val model = readMorphMetadata(bytes)
         val buffer = ByteBuffer.allocateDirect(bytes.size)
@@ -112,6 +117,62 @@ object AvatarRenderer {
         }
         return AvatarModel(emptyList(), floatArrayOf())
     }
+
+    private var faceBitmap: Bitmap? = null
+    private var faceTexture: Texture? = null
+
+    fun applyFacePhoto(viewer: ModelViewer, bitmap: Bitmap?) {
+        val asset = viewer.asset ?: return
+        val entity = asset.getFirstEntityByName("PhotoFace")
+        if (entity == 0) return
+        val transforms = viewer.engine.transformManager
+        val instance = transforms.getInstance(entity)
+        val base = faceBaseTransform ?: transforms.getTransform(instance, FloatArray(16)).also {
+            faceBaseTransform = it
+        }
+        val scaled = base.copyOf()
+        val factor = if (bitmap != null) 1f else 0.001f
+        for (index in intArrayOf(0, 1, 2, 4, 5, 6, 8, 9, 10)) scaled[index] *= factor
+        transforms.setTransform(instance, scaled)
+
+        if (bitmap == null || bitmap === faceBitmap) return
+        faceBitmap = bitmap
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val bytes = ByteBuffer.allocateDirect(pixels.size * 4)
+            .order(ByteOrder.nativeOrder())
+        for (pixel in pixels) {
+            bytes.put(((pixel shr 16) and 0xFF).toByte())
+            bytes.put(((pixel shr 8) and 0xFF).toByte())
+            bytes.put((pixel and 0xFF).toByte())
+            bytes.put(((pixel shr 24) and 0xFF).toByte())
+        }
+        bytes.flip()
+
+        faceTexture?.let { viewer.engine.destroyTexture(it) }
+        val texture = Texture.Builder()
+            .width(bitmap.width)
+            .height(bitmap.height)
+            .levels(1)
+            .sampler(Texture.Sampler.SAMPLER_2D)
+            .format(Texture.InternalFormat.SRGB8_A8)
+            .build(viewer.engine)
+        texture.setImage(
+            viewer.engine, 0,
+            Texture.PixelBufferDescriptor(bytes, Texture.Format.RGBA, Texture.Type.UBYTE),
+        )
+        faceTexture = texture
+
+        val renderables = viewer.engine.renderableManager
+        if (!renderables.hasComponent(entity)) return
+        val renderable = renderables.getInstance(entity)
+        for (primitive in 0 until renderables.getPrimitiveCount(renderable)) {
+            val material = renderables.getMaterialInstanceAt(renderable, primitive) ?: continue
+            runCatching { material.setParameter("baseColorTexture", texture, TextureSampler()) }
+        }
+    }
+
+    private var faceBaseTransform: FloatArray? = null
 
     fun applyAppearance(viewer: ModelViewer, config: AvatarConfig) {
         val asset = viewer.asset ?: return

@@ -78,6 +78,10 @@ def build_shape_keys(obj, human_properties, target_service):
         human_properties.set_value(name, neutral[name], entity_reference=obj)
     target_service.reapply_macro_details(obj)
     basis = evaluated_positions(obj)
+    # The Basis key is the raw mesh, which differs from the evaluated neutral by up to ~6 cm
+    # (MPFB's default macro keys). A morph is stored as raw mesh + (target - neutral) so it
+    # carries only its own change, not that shared offset.
+    raw = [tuple(v.co) for v in obj.data.vertices]
 
     for name in MACROS:
         for extreme, value in (("min", 0.0), ("max", 1.0)):
@@ -87,7 +91,8 @@ def build_shape_keys(obj, human_properties, target_service):
             key = obj.shape_key_add(name=f"{name}_{extreme}", from_mix=False)
             for index, (bx, by, bz) in enumerate(basis):
                 tx, ty, tz = positions[index]
-                key.data[index].co = (bx + (tx - bx), by + (ty - by), bz + (tz - bz))
+                rx, ry, rz = raw[index]
+                key.data[index].co = (rx + (tx - bx), ry + (ty - by), rz + (tz - bz))
             key.value = 0.0
             human_properties.set_value(name, neutral[name], entity_reference=obj)
             target_service.reapply_macro_details(obj)
@@ -123,6 +128,7 @@ def add_measurement_morphs(obj):
         ("hips", 0.85, 0.13, -1.0, 1.0),
         ("shoulders", 1.45, 0.12, 0.12, 1.0),
         ("thighs", 0.55, 0.25, -1.0, 1.0),
+        ("neck", 1.58, 0.07, -1.0, 0.1),
     )
     for name, center, half_height, min_abs_x, max_abs_x in regions:
         for direction, factor in (("min", -0.16), ("max", 0.16)):
@@ -190,6 +196,78 @@ def add_garment_hide_morphs(human, mapping):
         key.value = 0.0
 
 
+def add_garment_followers(human, garment_names):
+    """Copy every body morph onto the garments so clothes follow the reshaped body.
+
+    Garments are separate meshes with no morphs of their own, so without this a changed
+    body pokes through rigid clothes. Each garment vertex takes the inverse-distance
+    weighted delta of its four nearest body vertices. Key names and order match the
+    body's, which is how the app drives them (by index). hide_* keys stay neutral.
+    """
+    from mathutils import Vector, kdtree
+
+    body_keys = human.data.shape_keys.key_blocks
+    basis = body_keys[0]
+    body_world = human.matrix_world
+    body_linear = body_world.to_3x3()
+    tree = kdtree.KDTree(len(basis.data))
+    for index, point in enumerate(basis.data):
+        tree.insert(body_world @ point.co, index)
+    tree.balance()
+
+    for name in garment_names:
+        obj = bpy.data.objects.get(name)
+        if obj is None or obj.type != "MESH":
+            continue
+        world = obj.matrix_world
+        to_local = world.to_3x3().inverted()
+        neighbours = []
+        for vertex in obj.data.vertices:
+            hits = tree.find_n(world @ vertex.co, 4)
+            weights = [1.0 / max(distance, 1e-5) for (_, _, distance) in hits]
+            total = sum(weights)
+            neighbours.append([(hit[1], w / total) for hit, w in zip(hits, weights)])
+        obj.shape_key_add(name="Basis", from_mix=False)
+        for key in body_keys[1:]:
+            follower = obj.shape_key_add(name=key.name, from_mix=False)
+            follower.value = 0.0
+            if key.name.startswith("hide_"):
+                continue
+            for vertex in obj.data.vertices:
+                delta = Vector((0.0, 0.0, 0.0))
+                for body_index, weight in neighbours[vertex.index]:
+                    delta += (key.data[body_index].co - basis.data[body_index].co) * weight
+                follower.data[vertex.index].co = vertex.co + to_local @ (body_linear @ delta)
+
+
+def add_photo_face():
+    """A flat face plane with 0..1 UVs, textured at runtime with the user's photo."""
+    mesh = bpy.data.meshes.new("PhotoFace")
+    left, right, low, high = -0.073, 0.073, 1.535, 1.645
+    y = -0.112
+    mesh.from_pydata(
+        [(left, y, low), (right, y, low), (right, y, high), (left, y, high)],
+        [],
+        [(0, 1, 2, 3)],
+    )
+    mesh.update()
+    uv = mesh.uv_layers.new(name="UVMap")
+    for loop, coord in zip(mesh.polygons[0].loop_indices, [(0, 0), (1, 0), (1, 1), (0, 1)]):
+        uv.data[loop].uv = coord
+    obj = bpy.data.objects.new("PhotoFace", mesh)
+    bpy.context.collection.objects.link(obj)
+    material = bpy.data.materials.new("PhotoFace")
+    material.use_nodes = True
+    principled = material.node_tree.nodes.get("Principled BSDF")
+    image = bpy.data.images.new("PhotoFacePlaceholder", width=1, height=1, alpha=True)
+    image.pixels[0:4] = (1.0, 1.0, 1.0, 1.0)
+    texture = material.node_tree.nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    material.node_tree.links.new(texture.outputs["Color"], principled.inputs["Base Color"])
+    mesh.materials.append(material)
+    return obj
+
+
 def add_clothes(human_service, asset_service, human):
     """CC0 MHCLO garments fitted to the body; the app shows any combination of them."""
     for filename, name in (
@@ -227,10 +305,13 @@ def main():
         raise RuntimeError("Install the CC0 makehuman_system_assets pack first")
     human_service.set_character_skin(skin_path, human, skin_type="GAMEENGINE")
     force_opaque(human.data.materials)
+    # The macro morphs must be sampled on the bare human. Sampling after attaching clothes
+    # corrupts about a third of the vertices (offsets of over a metre), shredding the body.
+    build_shape_keys(human, human_properties, target_service)
     add_face_assets(human_service, asset_service, human)
+    photo_face = add_photo_face()
     add_clothes(human_service, asset_service, human)
 
-    build_shape_keys(human, human_properties, target_service)
     kept = strip_helpers(human)
     add_measurement_morphs(human)
     add_garment_hide_morphs(
@@ -241,6 +322,7 @@ def main():
             "hide_Shoes": "Delete.shoes01",
         },
     )
+    add_garment_followers(human, ["Garment_Casual", "Garment_Elegant", "Garment_Shoes"])
     print(f"Kept {kept} body vertices")
 
     # All morphs start at zero; the app drives them from measurements.

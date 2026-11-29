@@ -19,6 +19,8 @@ class AvatarViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setWeights(weights: Map<String, Float>) = update { old -> old.copy(weights = old.weights + weights) }
     fun setSkinTone(tone: SkinTone) = update { it.copy(skinTone = tone) }
+    fun setFacePhoto(file: String?) = update { it.copy(facePhoto = file) }
+    fun setMeasurements(measurements: Measurements) = update { it.copy(measurements = measurements) }
     fun reset() = update { AvatarConfig() }
 
     private fun update(transform: (AvatarConfig) -> AvatarConfig) {

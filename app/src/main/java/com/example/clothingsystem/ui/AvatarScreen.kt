@@ -1,6 +1,9 @@
 package com.example.clothingsystem.ui
 
+import android.graphics.Bitmap
 import android.view.Choreographer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.SurfaceView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -20,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.clothingsystem.R
 import com.example.clothingsystem.avatar.AvatarModel
+import com.example.clothingsystem.avatar.FacePhotoStore
 import com.example.clothingsystem.avatar.AvatarRenderer
 import com.example.clothingsystem.avatar.AvatarViewModel
 import com.example.clothingsystem.avatar.Measurements
@@ -41,6 +46,7 @@ import com.example.clothingsystem.avatar.MorphMapping
 import com.example.clothingsystem.avatar.SkinTone
 import com.example.clothingsystem.wardrobe.WardrobeViewModel
 import com.google.android.filament.utils.ModelViewer
+import kotlinx.coroutines.launch
 
 private data class FrameHandle(
     val choreographer: Choreographer,
@@ -62,6 +68,21 @@ fun AvatarScreen(viewModel: AvatarViewModel = viewModel()) {
     latestConfig.value = config
     val model = remember { mutableStateOf<AvatarModel?>(null) }
     val viewerRef = remember { mutableStateOf<ModelViewer?>(null) }
+    val faceBitmap = remember { mutableStateOf<Bitmap?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val photoStore = remember { FacePhotoStore(context) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                val name = photoStore.save(uri)
+                viewModel.setFacePhoto(name)
+                faceBitmap.value = photoStore.load(name)
+            }
+        }
+    }
+    LaunchedEffect(config.facePhoto) {
+        faceBitmap.value = photoStore.load(config.facePhoto)
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF20242B))) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -140,7 +161,7 @@ fun AvatarScreen(viewModel: AvatarViewModel = viewModel()) {
                     ) {}
                 }
             }
-            MeasurementsForm { measurements ->
+            MeasurementsForm(saved = config.measurements) { measurements ->
                 val current = model.value ?: return@MeasurementsForm
                 val defaults = current.morphNames.zip(current.defaultWeights.toTypedArray()).toMap()
                 val controls = MorphMapping.controls(current.morphNames)
@@ -151,6 +172,7 @@ fun AvatarScreen(viewModel: AvatarViewModel = viewModel()) {
                         else emptySet<Map.Entry<String, Float>>()
                     }
                     .associate { it.key to it.value }
+                viewModel.setMeasurements(measurements)
                 viewModel.setWeights(defaults + mapped)
             }
             TextButton(
@@ -164,8 +186,8 @@ fun AvatarScreen(viewModel: AvatarViewModel = viewModel()) {
 }
 
 @Composable
-private fun MeasurementsForm(onApply: (Measurements) -> Unit) {
-    val values = remember { mutableStateOf(Measurements.FIELDS.map { it.get(Measurements()).toString() }) }
+private fun MeasurementsForm(saved: Measurements, onApply: (Measurements) -> Unit) {
+    val values = remember(saved) { mutableStateOf(Measurements.FIELDS.map { it.get(saved).toString() }) }
 
     Text(
         text = "Body measurements",
@@ -188,13 +210,7 @@ private fun MeasurementsForm(onApply: (Measurements) -> Unit) {
         onClick = {
             val numbers = values.value.map { it.toFloatOrNull() }
             if (numbers.all { it != null }) {
-                onApply(
-                    Measurements(
-                        heightCm = numbers[0]!!, weightKg = numbers[1]!!, chestCm = numbers[2]!!,
-                        waistCm = numbers[3]!!, hipsCm = numbers[4]!!, shoulderCm = numbers[5]!!,
-                        ageYears = numbers[6]!!, muscleTone = numbers[7]!!, firmness = numbers[8]!!,
-                    ),
-                )
+                onApply(Measurements.fromFieldValues(numbers.map { it!! }))
             }
         },
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, top = 8.dp, end = 24.dp),
