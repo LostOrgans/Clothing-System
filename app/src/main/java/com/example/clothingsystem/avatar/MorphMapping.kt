@@ -20,6 +20,7 @@ object MorphMapping {
         "waist" to "Waist",
         "hips" to "Hips",
         "shoulders" to "Shoulders",
+        "neck" to "Neck",
         "thighs" to "Thighs",
     )
 
@@ -75,6 +76,7 @@ data class Measurements(
     val waistCm: Float = 85f,
     val hipsCm: Float = 98f,
     val shoulderCm: Float = 44f,
+    val neckCm: Float = 37f,
     val ageYears: Float = 30f,
     val muscleTone: Float = 5f,
     val firmness: Float = 5f,
@@ -98,6 +100,7 @@ data class Measurements(
             "waist" to control(waistCm, 55f, 140f, 85f, 0.6f),
             "hips" to control(hipsCm, 75f, 150f, 98f, 0.6f),
             "shoulders" to control(shoulderCm, 35f, 55f, 44f, 0.6f),
+            "neck" to control(neckCm, 28f, 50f, 37f, 0.6f),
             "thighs" to blend(mass, control(hipsCm, 75f, 150f, 98f, 0.3f)),
             "weight" to mass,
             "muscle" to control(muscleTone, 0f, 10f, 5f, 0.5f),
@@ -106,7 +109,28 @@ data class Measurements(
         )
     }
 
+    fun serialise(): String = FIELDS.joinToString(",") { it.get(this).toString() }
+
     companion object {
+        /** Returns defaults for anything that is not exactly one number per field. */
+        fun deserialise(value: String): Measurements {
+            val numbers = value.split(',').map { it.trim().toFloatOrNull() }
+            if (numbers.size != FIELDS.size || numbers.any { it == null }) return Measurements()
+            return fromFieldValues(numbers.map { it!! })
+        }
+
+        /** Builds measurements from values in [FIELDS] order, so UI code never relies on positions. */
+        fun fromFieldValues(values: List<Float>): Measurements {
+            require(values.size == FIELDS.size) { "expected ${FIELDS.size} values, got ${values.size}" }
+            fun of(label: String) = values[FIELDS.indexOfFirst { it.label == label }]
+            return Measurements(
+                heightCm = of("Height"), weightKg = of("Weight"), chestCm = of("Chest"),
+                waistCm = of("Waist"), hipsCm = of("Hips"), shoulderCm = of("Shoulders"),
+                neckCm = of("Neck"), ageYears = of("Age"), muscleTone = of("Muscle tone"),
+                firmness = of("Firmness"),
+            )
+        }
+
         val FIELDS = listOf(
             Field("Height", "cm", 140f, 210f) { it.heightCm },
             Field("Weight", "kg", 40f, 150f) { it.weightKg },
@@ -114,6 +138,7 @@ data class Measurements(
             Field("Waist", "cm", 55f, 140f) { it.waistCm },
             Field("Hips", "cm", 75f, 150f) { it.hipsCm },
             Field("Shoulders", "cm", 35f, 55f) { it.shoulderCm },
+            Field("Neck", "cm", 28f, 50f) { it.neckCm },
             Field("Age", "years", 5f, 90f) { it.ageYears },
             Field("Muscle tone", "0-10", 0f, 10f) { it.muscleTone },
             Field("Firmness", "0-10", 0f, 10f) { it.firmness },

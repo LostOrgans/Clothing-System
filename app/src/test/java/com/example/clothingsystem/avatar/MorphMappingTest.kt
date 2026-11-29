@@ -49,6 +49,36 @@ class MorphMappingTest {
     }
 
     @Test
+    fun fieldValuesRoundTripThroughMeasurements() {
+        val original = Measurements(
+            heightCm = 181f, weightKg = 82f, chestCm = 101f, waistCm = 90f, hipsCm = 103f,
+            shoulderCm = 47f, neckCm = 40f, ageYears = 41f, muscleTone = 7f, firmness = 3f,
+        )
+        val values = Measurements.FIELDS.map { it.get(original) }
+        assertEquals(original, Measurements.fromFieldValues(values))
+    }
+
+    @Test
+    fun measurementsSerialiseRoundTrip() {
+        val original = Measurements(heightCm = 188f, neckCm = 41.5f, firmness = 2f)
+        assertEquals(original, Measurements.deserialise(original.serialise()))
+    }
+
+    @Test
+    fun brokenMeasurementsFallBackToDefaults() {
+        assertEquals(Measurements(), Measurements.deserialise(""))
+        assertEquals(Measurements(), Measurements.deserialise("1,2,x"))
+        assertEquals(Measurements(), Measurements.deserialise("1,2,3"))
+    }
+
+    @Test
+    fun thickNeckPushesTowardsMax() {
+        val values = Measurements(neckCm = 46f).toControlValues()
+        assertTrue(values.getValue("neck") > 0.5f)
+        assertTrue(Measurements(neckCm = 30f).toControlValues().getValue("neck") < 0.5f)
+    }
+
+    @Test
     fun tallMeasurementPushesTowardsMax() {
         val values = Measurements(heightCm = 210f).toControlValues()
         assertTrue(values.getValue("height") > 0.5f)
